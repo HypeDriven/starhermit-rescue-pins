@@ -1,0 +1,19 @@
+# viewport 390x844@2
+until 600 Daily Challenge
+frames 30
+touch =▶ Play
+until 300 Choose a mode
+frames 20
+touch =Special stages
+frames 20
+touch =Soft landing
+until 300 Pins you can pull
+frames 100
+expect A fall of two chambers needs water at the bottom. Leave water under the drop.
+save cushion-start
+touch =Pin b
+frames 40
+touch =Pin a
+frames 40
+until 240 Rescued!
+save cushion-won

@@ -34,12 +34,12 @@ import { afterRender, frame } from "starhermit:engine";
 import { bindings, requestRebind } from "starhermit:input";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
-import { Achievements, ProgressModel } from "./game.ts";
+import { Achievements, Content, ProgressModel } from "./game.ts";
 import { N, S, T, levelLabel } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 import {
-  app, backFromHelp, coach, continueSaved, dismissCoach, fresh, hasSavedGame, hint, invite, levelTitle, next, objectiveText,
+  app, backFromHelp, builderClear, builderCopy, builderCycle, builderPaste, builderPlaySaved, builderTest, builderToggle, coach, continueSaved, dismissCoach, fresh, hasSavedCastle, hasSavedGame, hint, invite, levelTitle, next, objectiveText,
   pause, pullPin, quitToTitle, reasonText, replayTutorial, resultsLbLine, resume, retry, showHelp, showJourney, showModes,
   showProgression, showSettings, showTitle, signIn, sound, startDaily, startMode, startPicked, undo, view, themeOf,
 } from "./main.ts";
@@ -198,7 +198,8 @@ function rightRail(w: number, L: Layout): void {
   const pw = L.wide || L.land || w < 360 ? w : Math.min(w, 360);
   ui.column("pin-list", () => {
     for (const id of legal) {
-      const label = T("Pin {id}", { id });
+      const tool = s.session.state.tools?.find((t) => t.id === id);
+      const label = tool ? (tool.kind === "scoop" ? T("Scoop water") : tool.kind === "drop" ? T("Set the water down") : T("Soak up water")) : T("Pin {id}", { id });
       button({ id: `pin-${id}`, text: label, style: "btn-pin", width: pw, selected: id === app.selectedPin,
         disabled: s.session.screen !== "active", act: () => pullPin(id) });
     }
@@ -261,6 +262,7 @@ function pinTargets(): void {
   if (!s || app.overlay) return;
   const st = s.session.state;
   for (const p of st.pins) {
+    if (p.id === st.pump?.gate || p.id === st.dirt?.gate || p.id === st.vent?.gate || p.id === "seal" || p.fixed) continue;
     const r = render.pinScreenRect(p.id);
     if (!r || r.x + r.width < view.x || r.y + r.height < view.y || r.x > view.x + view.width || r.y > view.y + view.height) continue;
     ui.target(T("Brass pin {id}", { id: p.id }) + (app.selectedPin === p.id ? T(", selected") : ""), r, { role: "button" });
@@ -271,8 +273,10 @@ function pinTargets(): void {
       const cell = st.chambers[c + "," + r]!;
       const bits: string[] = [];
       if (cell.water) bits.push(T("{n} water", { n: cell.water }));
+      if (cell.soap) bits.push(T("{n} soap water", { n: cell.soap }));
       if (cell.lava) bits.push(T("{n} lava", { n: cell.lava }));
       if (cell.hero) bits.push(T("villager"));
+      if (cell.guest) bits.push(T("dry guest"));
       if (cell.saved) bits.push(T("rescued villager"));
       if (bits.length) lines.push(T("Row {r} column {c}: {list}.", { r: r + 1, c: c + 1, list: bits.join(", ") }));
     }
@@ -305,13 +309,14 @@ function overlay(L: Layout): void {
     // Escape / the backdrop: the pause panel resumes, menus go back to the title
     if (o === "pause") afterRender(resume);
     else if (o === "help") afterRender(backFromHelp);
-    else if (o === "modes" || o === "journey" || o === "progression" || o === "settings") afterRender(showTitle);
+    else if (o === "modes" || o === "builder" || o === "journey" || o === "progression" || o === "settings") afterRender(showTitle);
   }
 }
 function panelLabel(o: Overlay): string {
   switch (o) {
     case "title": return "Rescue Pins";
     case "modes": return T("Choose a mode");
+    case "builder": return T("Castle builder");
     case "journey": return T("Journey");
     case "progression": return T("Profile & Progress");
     case "help": return T("How to play");
@@ -327,6 +332,7 @@ function buildPanel(o: Overlay, w: number, L: Layout): void {
   switch (o) {
     case "title": titlePanel(w); break;
     case "modes": modesPanel(w); break;
+    case "builder": builderPanel(w); break;
     case "journey": journeyPanel(w); break;
     case "progression": progressionPanel(w); break;
     case "help": helpPanel(w); break;
@@ -354,7 +360,7 @@ function titlePanel(w: number): void {
     { id: "btn-journey", text: T("Journey"), act: showJourney },
     { id: "btn-profile", text: T("Profile & Progress"), act: showProgression },
   ], w, 8);
-  const done = Object.keys(prog.completed || {}).length;
+  const done = app.journey.filter((level) => prog.completed[level.id]).length;
   para(done ? T("Journey progress: {n}/40 stages cleared", { n: done }) : T("New here? Press Play, then pick Learn for five short lessons."), w, "dim", "title-progress");
   const row2: Btn[] = [
     { id: "btn-howto", text: T("How to play"), style: "btn-quiet", act: () => showHelp("title") },
@@ -370,16 +376,32 @@ const MODES: [string, string, string][] = [
   ["journey", N("Journey"), N("40 authored castles across five themes.")],
   ["daily", N("Daily Challenge"), N("One shared castle per UTC day. Ranked.")],
   ["practice", N("Practice"), N("Pick a stage, undo allowed, unranked.")],
+  ["twist", N("Par run"), N("Replay a Journey castle with only par pins. Unranked.")],
+  ["specials", N("Special stages"), N("Water tricks: soap, dirt, candles, ducks, tools and more. Unranked.")],
 ];
+const SPECIALS: [string, string, string][] = [
+  ["soap", N("Soap water"), N("Feed the pump, then route clean water to the villager. Unranked.")],
+  ["dirt", N("Washout"), N("Wash packed dirt out of the tunnel, then reach the villager. Unranked.")],
+  ["candle", N("Candle"), N("Put the candle out with a splash, then reach the villager. Unranked.")],
+  ["plug", N("Swelling plug"), N("Let a soft plug swell and seal the leak, then reach the villager. Unranked.")],
+  ["split", N("Trickle split"), N("Split one trickle so both villagers get water. Unranked.")],
+  ["vent", N("Steam vent"), N("Lead the steam to the vent to open the gate. Unranked.")],
+  ["duck", N("Ducks"), N("Catch the ducks on the current, then rescue the villager. Unranked.")],
+  ["guest", N("Dry guest"), N("Rescue the villager and keep the guest dry. Unranked.")],
+  ["cushion", N("Soft landing"), N("Leave water below a drop to cushion the fall. Unranked.")],
+  ["builder", N("Castle builder"), N("Lay out your own castle, test it, and share it as a code. Unranked.")],
+  ["tools", N("Hand tools"), N("Scoop, set down and soak up water without spending a pin. Unranked.")],
+];
+let showSpecials = false;
 function modesPanel(w: number): void {
   const newcomer = !platform.progress().tutorialDone;
   para(T("Choose a mode"), w, "h2", "modes-h");
   if (newcomer) para(T("First time? Learn teaches the controls and rules one at a time."), w, "dim", "modes-first");
-  for (const [id, name, desc] of MODES) {
+  for (const [id, name, desc] of showSpecials ? SPECIALS : MODES) {
     const on = newcomer && id === "learn";
     const iw = w - 36;
     button({
-      id: `mode-${id}`, text: T(name), name: T(name), style: on ? "btn-mode-on" : "btn-mode", width: w, act: () => startMode(id),
+      id: `mode-${id}`, text: T(name), name: T(name), style: on ? "btn-mode-on" : "btn-mode", width: w, act: () => { if (id === "specials") showSpecials = true; else { showSpecials = false; startMode(id); } },
       content: () => ui.column(`mode-${id}-face`, () => {
         ui.row(`mode-${id}-top`, () => {
           ui.style(__l10nStyle(on ? "mode-name-on" : "mode-name")).label(T(name));
@@ -389,7 +411,53 @@ function modesPanel(w: number): void {
       }, { spacing: 2, width: iw }),
     });
   }
-  button({ id: "btn-back", text: T("Back"), style: "btn-quiet", act: showTitle });
+  button({ id: "btn-back", text: T("Back"), style: "btn-quiet", act: () => { if (showSpecials) showSpecials = false; else showTitle(); } });
+}
+
+const CELL_GLYPH: Record<string, string> = { ".": "·", w: "💧", l: "🔥", h: "🙂" };
+function cellName(x: string): string { return x === "w" ? T("water") : x === "l" ? T("lava") : x === "h" ? T("villager") : T("empty"); }
+function builderPanel(w: number): void {
+  const b = app.builder;
+  const { cols, rows } = Content.CASTLE;
+  para(T("Castle builder"), w, "h2", "builder-h");
+  para(T("Tap a chamber to cycle empty, water, lava and villager. Pins under filled chambers are added for you; toggle extra pins below."), w, "dim", "builder-help");
+  const gap = 6, cw = (w - (cols - 1) * gap) / cols;
+  ui.column("builder-grid", () => {
+    for (let r = 0; r < rows; r++) {
+      ui.row(`builder-row-${r}`, () => {
+        for (let c = 0; c < cols; c++) {
+          const i = r * cols + c;
+          const x = b.cells[i]!;
+          button({ id: `cell-${i}`, text: CELL_GLYPH[x]!, name: T("Row {r} column {c}: {list}.", { r: r + 1, c: c + 1, list: cellName(x) }),
+            style: x === "." ? "btn-stage" : "btn-stage-done", width: cw, act: () => builderCycle(i), content: () => ui.label(CELL_GLYPH[x]!) });
+        }
+      }, { spacing: gap });
+    }
+  }, { spacing: gap, width: w });
+  const forced = (i: number): boolean => i < cols * (rows - 1) && b.cells[i] !== ".";
+  const on = (i: number): boolean => !!b.edges[i] || forced(i);
+  const total = b.edges.length;
+  para(T("Floor pins (hold a chamber up)"), w, "rail-title", "builder-floors");
+  ui.row("builder-floor-row", () => {
+    for (let i = 0; i < cols * (rows - 1); i++) {
+      button({ id: `edge-${i}`, text: `↓${i + 1}`, name: T("Floor pin {n}", { n: i + 1 }), style: on(i) ? "btn-stage-done" : "btn-stage", selected: on(i), width: (w - 5 * 4) / 6,
+        disabled: forced(i), act: () => builderToggle(i) });
+    }
+  }, { spacing: 4 });
+  para(T("Wall pins (hold water back sideways)"), w, "rail-title", "builder-walls");
+  ui.row("builder-wall-row", () => {
+    for (let i = cols * (rows - 1); i < total; i++) {
+      button({ id: `edge-${i}`, text: `↔${i - cols * (rows - 1) + 1}`, name: T("Wall pin {n}", { n: i - cols * (rows - 1) + 1 }), style: on(i) ? "btn-stage-done" : "btn-stage", selected: on(i), width: (w - 5 * 4) / 6,
+        act: () => builderToggle(i) });
+    }
+  }, { spacing: 4 });
+  if (b.note) para(b.note, w, "hint-text", "builder-note");
+  button({ id: "btn-builder-test", text: T("Test and play"), style: "btn-primary", width: w, act: builderTest });
+  if (hasSavedCastle()) button({ id: "btn-builder-saved", text: T("Play my saved castle"), width: w, act: builderPlaySaved });
+  button({ id: "btn-builder-copy", text: T("Copy share code"), width: w, act: builderCopy });
+  button({ id: "btn-builder-paste", text: T("Paste share code"), width: w, act: builderPaste });
+  button({ id: "btn-builder-clear", text: T("Clear castle"), width: w, act: builderClear });
+  button({ id: "btn-back", text: T("Back"), style: "btn-quiet", act: showModes });
 }
 
 function journeyPanel(w: number): void {

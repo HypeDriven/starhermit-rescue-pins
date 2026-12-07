@@ -1,0 +1,21 @@
+# viewport 390x844@2
+until 600 Daily Challenge
+frames 30
+touch =▶ Play
+until 300 Choose a mode
+frames 20
+touch =Special stages
+frames 20
+touch =Washout
+until 300 Pins you can pull
+frames 100
+expect Wash the packed dirt with water to open the way.
+save dirt-packed
+touch =Pin a
+until 180 Dirt washed out.
+save dirt-washed
+frames 12
+touch =Pin e
+until 180 Rescued!
+expect Pins pulled: 2 (par 2)
+save dirt-rescued

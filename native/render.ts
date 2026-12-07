@@ -137,10 +137,11 @@ const interactionGroup = new Group();
 const fxGroup = new Group();
 scene.add(envGroup, gameplayGroup, interactionGroup, fxGroup);
 
-interface CellView { water: Mesh; lava: Mesh; hero: Group; group: Group; surface: Mesh | null; phase: number; surfaceBase: number }
+interface CellView { water: Mesh; lava: Mesh; hero: Group; group: Group; surface: Mesh | null; phase: number; surfaceBase: number; soap: Mesh | null; pumpLight: MeshBasicMaterial | null; flame: Mesh | null; plug: Mesh | null; guest: Group | null; duck: Mesh | null; ventLight: MeshBasicMaterial | null }
 interface Torch { flame: Mesh; light: PointLight; phase: number }
 let levelDisposables: { dispose(): void }[] = [];
 let pinGroups = new Map<string, Group>();
+let sealSlab: Mesh | null = null;
 let cellViews = new Map<string, CellView>();
 let pinMats: MeshStandardMaterial[] = [];
 let glassMat: Material | null = null;
@@ -253,6 +254,7 @@ export function build(state: State | null, def: LevelDef, theme: Theme | null): 
   const heroMat = track(surface({ color: palette.hero, roughness: 0.55, clearcoat: 0.3, envMapIntensity: 0.08 }, true));
   const eyeMat = track(new MeshBasicMaterial({ color: 0x1a1410 }));
   const hatMat = track(surface({ color: 0x6b3b2a, roughness: 0.8, envMapIntensity: 0.08 }));
+  const soapMat = def.pump ? track(surface({ color: 0xbd5fff, emissive: 0x5a197d, emissiveIntensity: 0.38, roughness: 0.3 })) : null;
 
   const shadowy = <T extends Mesh>(m: T, cast = true, receive = true): T => { m.castShadow = cast; m.receiveShadow = receive; return m; };
 
@@ -288,6 +290,61 @@ export function build(state: State | null, def: LevelDef, theme: Theme | null): 
       group.add(interior, glass, frame);
       const water = shadowy(new Mesh(track(new BoxGeometry(FRAMING.cellW - 0.5, FRAMING.cellH - 0.6, 1.4)), waterMat));
       const lava = shadowy(new Mesh(track(new BoxGeometry(FRAMING.cellW - 0.5, FRAMING.cellH - 0.6, 1.4)), lavaMat));
+      const soap = soapMat ? new Mesh(track(new BoxGeometry(FRAMING.cellW - 0.5, FRAMING.cellH - 0.6, 1.4)), soapMat) : null;
+      if (soap) group.add(soap);
+      let pumpLight: MeshBasicMaterial | null = null;
+      if (def.pump?.cell === c + "," + r) {
+        const housing = new Mesh(track(new BoxGeometry(1.12, 0.85, 0.35)), hatMat);
+        housing.position.set(0, 0, 0.73);
+        pumpLight = track(new MeshBasicMaterial({ color: 0xf8bd44 }));
+        const lamp = new Mesh(track(new CylinderGeometry(0.22, 0.22, 0.08, 16)), pumpLight);
+        lamp.rotation.x = Math.PI / 2;
+        lamp.position.z = 0.94;
+        group.add(housing, lamp);
+      }
+      let flame: Mesh | null = null;
+      if (def.candle?.cell === c + "," + r) {
+        const wax = new Mesh(track(new CylinderGeometry(0.16, 0.2, 0.55, 12)), hatMat);
+        wax.position.set(0, -0.2, 0.75);
+        flame = new Mesh(track(new SphereGeometry(0.16, 10, 8)), track(new MeshBasicMaterial({ color: 0xffb13b })));
+        flame.position.set(0, 0.2, 0.75);
+        flame.scale.y = 1.5;
+        group.add(wax, flame);
+      }
+      let guest: Group | null = null;
+      if (def.guests) {
+        guest = new Group();
+        const body = new Mesh(track(new CylinderGeometry(0.28, 0.34, 0.7, 12)), track(surface({ color: 0x4a8fd8, roughness: 0.6 })));
+        const head = new Mesh(track(new SphereGeometry(0.22, 12, 8)), heroMat);
+        head.position.y = 0.55;
+        guest.add(body, head);
+        guest.position.set(0, -0.2, 0.75);
+        group.add(guest);
+      }
+      let duck: Mesh | null = null;
+      if (def.ducks?.includes(c + "," + r)) {
+        duck = new Mesh(track(new SphereGeometry(0.24, 12, 8)), track(new MeshBasicMaterial({ color: 0xffd23f })));
+        duck.position.set(0, -0.25, 0.8);
+        group.add(duck);
+      }
+      let ventLight: MeshBasicMaterial | null = null;
+      if (def.vent?.source === c + "," + r) {
+        ventLight = track(new MeshBasicMaterial({ color: 0xf8bd44 }));
+        const lamp = new Mesh(track(new CylinderGeometry(0.2, 0.2, 0.08, 16)), ventLight);
+        lamp.rotation.x = Math.PI / 2; lamp.position.set(0.45, 0.45, 0.94);
+        group.add(lamp);
+      }
+      if (def.splitter?.cell === c + "," + r) {
+        const funnel = new Mesh(track(new ConeGeometry(0.3, 0.45, 12)), hatMat);
+        funnel.rotation.x = Math.PI; funnel.position.set(0, 0.5, 0.85);
+        group.add(funnel);
+      }
+      let plug: Mesh | null = null;
+      if (def.plug?.cell === c + "," + r) {
+        plug = new Mesh(track(new SphereGeometry(0.34, 12, 8)), track(surface({ color: 0xe6a8c8, roughness: 0.6 })));
+        plug.position.set(0, -0.3, 0.75);
+        group.add(plug);
+      }
       // bright meniscus line on the water surface (detailed)
       let meniscus: Mesh | null = null;
       if (detailed) {
@@ -312,13 +369,24 @@ export function build(state: State | null, def: LevelDef, theme: Theme | null): 
       }
       group.add(water, lava, hero);
       gameplayGroup.add(group);
-      cellViews.set(c + "," + r, { water, lava, hero, group, surface: meniscus, phase: c * 1.7 + r * 0.9, surfaceBase: 0 });
+      cellViews.set(c + "," + r, { water, lava, hero, group, surface: meniscus, phase: c * 1.7 + r * 0.9, surfaceBase: 0, soap, pumpLight, flame, plug, guest, duck, ventLight });
     }
+  }
+
+  if (def.plug) {
+    const [pa, pb] = def.plug.seal;
+    const a = cellCenter(pa[0], pa[1], def), b = cellCenter(pb[0], pb[1], def);
+    const horiz = pa[1] === pb[1];
+    sealSlab = new Mesh(track(new BoxGeometry(horiz ? 0.3 : FRAMING.cellW - 0.5, horiz ? FRAMING.cellH - 0.6 : 0.3, 1.4)), track(surface({ color: 0xe6a8c8, roughness: 0.6 })));
+    sealSlab.position.copy(a.clone().add(b).multiplyScalar(0.5));
+    sealSlab.visible = false;
+    gameplayGroup.add(sealSlab);
   }
 
   // brass pins on the interaction layer (raycast only against these); each pin its own material for its highlight
   for (const p of def.pins) {
-    const pinMat = track(surface({ color: palette.pin, metalness: 0.85, roughness: 0.3, envMapIntensity: 0.1 }, true));
+    const gate = def.pump?.gate === p.id || def.dirt?.gate === p.id || def.vent?.gate === p.id || !!p.fixed;
+    const pinMat = track(surface({ color: gate ? 0x97c1d4 : palette.pin, metalness: 0.85, roughness: 0.3, envMapIntensity: 0.1 }, true));
     pinMats.push(pinMat as MeshStandardMaterial);
     const a = cellCenter(p.a[0], p.a[1], def), b = cellCenter(p.b[0], p.b[1], def);
     const mid = a.clone().add(b).multiplyScalar(0.5);
@@ -337,7 +405,8 @@ export function build(state: State | null, def: LevelDef, theme: Theme | null): 
     const pinGroup = new Group();
     pinGroup.position.set(mid.x, mid.y, 0);
     pinGroup.userData.base = { x: mid.x, y: mid.y };
-    pinGroup.add(m, ring);
+    pinGroup.add(m);
+    if (!gate) pinGroup.add(ring);
     if (detailed) { // rounded tip opposite the handle
       const tip = new Mesh(track(new SphereGeometry(FRAMING.pinRad * 1.05, seg(14, 8), seg(10, 6))), pinMat);
       tip.position.set(horizontal ? -FRAMING.pinLen / 2 : 0, horizontal ? 0 : -FRAMING.pinLen / 2, 0.6);
@@ -499,9 +568,22 @@ export function sync(state: State | null): void {
       view.lava.scale.y = Math.max(0.15, Math.min(1, cell.lava / 3));
       view.lava.position.y = -((1 - view.lava.scale.y) * H) / 2;
     }
+    if (view.soap) {
+      const amount = cell.soap ?? 0;
+      view.soap.visible = amount > 0;
+      view.soap.scale.y = Math.max(0.15, Math.min(1, amount / 3));
+      view.soap.position.y = -((1 - view.soap.scale.y) * H) / 2;
+    }
+    view.pumpLight?.color.setHex(state.pump?.opened ? 0x72efaa : 0xf8bd44);
+    if (view.flame) view.flame.visible = !!state.candle?.lit;
+    if (view.guest) view.guest.visible = !!cell.guest;
+    if (view.duck) view.duck.visible = !state.ducks?.got.includes(k);
+    view.ventLight?.color.setHex(state.vent?.opened ? 0x72efaa : 0xf8bd44);
+    if (view.plug) view.plug.scale.setScalar(state.plug?.swollen ? 1.9 : 1);
     view.hero.visible = !!cell.hero;
   }
   for (const [id, g] of pinGroups) g.visible = !state.pulledPins.includes(id);
+  if (sealSlab) sealSlab.visible = !!state.plug?.swollen;
 }
 
 /** render.js select: the lift pose, the selection glow and the grounded ring. */
@@ -559,7 +641,7 @@ export function pick(x: number, y: number): string | null {
     while (o && !o.userData.pinId) o = o.parent;
     if (o && o.userData.pinId) {
       const g = pinGroups.get(o.userData.pinId as string);
-      if (g && g.visible) return o.userData.pinId as string;
+      if (g && g.visible && o.userData.pinId !== level?.def.pump?.gate && o.userData.pinId !== level?.def.dirt?.gate && o.userData.pinId !== level?.def.vent?.gate && !level?.def.pins.find((q) => q.id === o.userData.pinId)?.fixed) return o.userData.pinId as string;
     }
   }
   return null;

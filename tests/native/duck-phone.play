@@ -1,0 +1,19 @@
+# viewport 390x844@2
+until 600 Daily Challenge
+frames 30
+touch =▶ Play
+until 300 Choose a mode
+frames 20
+touch =Special stages
+frames 20
+touch =Ducks
+until 300 Pins you can pull
+frames 100
+expect Ducks 0 of 2. Rescue the villager.
+save duck-start
+touch =Pin a
+frames 40
+touch =Pin b
+frames 40
+until 240 Rescued!
+save duck-won

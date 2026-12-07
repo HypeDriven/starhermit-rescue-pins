@@ -1,0 +1,21 @@
+# viewport 390x844@2
+until 600 Daily Challenge
+frames 30
+touch =▶ Play
+until 300 Choose a mode
+frames 20
+touch =Special stages
+frames 20
+touch =Candle
+until 300 Pins you can pull
+frames 100
+expect Send water to the candle to put it out, then rescue the villager.
+save candle-lit
+touch =Pin a
+until 180 Candle out.
+save candle-out
+frames 12
+touch =Pin b
+until 180 Rescued!
+expect Pins pulled: 2 (par 2)
+save candle-rescued

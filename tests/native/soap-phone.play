@@ -1,0 +1,28 @@
+# viewport 390x844@2
+until 600 Daily Challenge
+frames 30
+touch =▶ Play
+until 300 Choose a mode
+frames 20
+touch =Special stages
+frames 20
+touch =Soap water
+until 300 Pins you can pull
+frames 100
+expect Feed soap water to the pump.
+save soap-separated
+touch =Pin c
+until 180 Soap spoiled the drinking water.
+save soap-spoiled
+frames 12
+touch =Retry
+until 300 Pins you can pull
+frames 100
+touch =Pin a
+until 180 Pump running.
+save soap-pump-running
+frames 12
+touch =Pin b
+until 180 Rescued!
+expect Pins pulled: 2 (par 2)
+save soap-rescued

@@ -11,17 +11,28 @@ import * as sessionMod from "../js/session.js";
 import * as achievements from "../js/achievements.js";
 import * as progress from "../js/progress.js";
 
-export interface Cell { water: number; lava: number; hero: number; saved: number }
-export interface Pin { id: string; a: [number, number]; b: [number, number] }
+export interface Cell { water: number; lava: number; hero: number; saved: number; soap?: number; guest?: number; fall?: number }
+interface Pump { cell: string; gate: string }
+interface Dirt { cell: string; gate: string; need: number }
+export interface Pin { id: string; a: [number, number]; b: [number, number]; fixed?: boolean }
+export interface Tool { id: string; kind: string; cell: string; after?: string }
 export interface LevelDef {
   id: string; seed: number; cols: number; rows: number; par: number; moveLimit?: number; contentVersion: number; theme: string;
-  chambers: Record<string, { water?: number; lava?: number; hero?: number }>; pins: Pin[];
+  chambers: Record<string, { water?: number; lava?: number; hero?: number; soap?: number; guest?: number }>; pins: Pin[]; splitter?: { cell: string }; vent?: { source: string; gate: string }; ducks?: string[]; tools?: Tool[]; guests?: boolean; fragile?: boolean; pump?: Pump; dirt?: Dirt; candle?: { cell: string }; plug?: { cell: string; seal: [[number, number], [number, number]] };
   name?: string; daily?: number; excluded?: boolean;
   difficulty?: { tier: number; depth: number; branching: number; mastery: boolean; challenge: boolean };
 }
 export interface State {
   rulesVersion: number; contentVersion: number; levelId: string; seed: number; cols: number; rows: number; par: number; moveLimit: number;
   chambers: Record<string, Cell>; pins: Pin[]; pulledPins: string[]; tick: number; status: "active" | "won" | "lost"; reason: string | null;
+  pump?: Pump & { opened: boolean };
+  dirt?: Dirt & { left: number; opened: boolean };
+  candle?: { cell: string; lit: boolean };
+  splitter?: { cell: string };
+  vent?: { source: string; gate: string; opened: boolean };
+  ducks?: { cells: string[]; got: string[] };
+  tools?: Tool[]; hand?: number; fragile?: boolean;
+  plug?: { cell: string; seal: [[number, number], [number, number]]; swollen: boolean };
   heroTotal: number; stats: { invalid: number; neutralized: number; savedCount: number; moves: number };
 }
 export interface GameEvent { type: string; pinId?: string; c?: number; r?: number; amount?: number; reason?: string }
@@ -59,7 +70,11 @@ interface RulesApi {
   hashString(s: string): string;
 }
 interface ContentApi {
-  THEMES: Theme[]; getTutorial(): Lesson[]; getJourney(): LevelDef[]; getDailyLevel(day: number): LevelDef;
+  THEMES: Theme[]; getTutorial(): Lesson[]; getJourney(): LevelDef[]; getDailyLevel(day: number): LevelDef; EXTRA_MODES: string[]; getExtraLevel(mode: string): LevelDef | null;
+  CASTLE: { cols: number; rows: number };
+  castleToCode(cells: string[], edges: boolean[]): string;
+  castleFromCode(code: string): { cells: string[]; edges: boolean[] } | null;
+  checkCastle(cells: string[], edges: boolean[]): { ok: boolean; errors: string[]; level: LevelDef };
   dailySeedForDate(d: Date | number): number;
   dailyTheme(day: number): string;
 }

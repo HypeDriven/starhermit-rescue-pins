@@ -1,0 +1,28 @@
+# viewport 390x844@2
+until 600 Daily Challenge
+frames 30
+touch =▶ Play
+until 300 Choose a mode
+frames 20
+touch =Special stages
+frames 20
+touch =Castle builder
+until 300 Castle builder
+frames 40
+save builder-empty
+touch Row 1 column 1
+frames 6
+touch Row 3 column 1
+frames 6
+touch Row 3 column 1
+frames 6
+touch Row 3 column 1
+frames 6
+save builder-laid
+touch =Test and play
+until 300 Pins you can pull
+frames 100
+expect Rescue 1 villager with water. Keep lava away.
+touch =Pin p1
+until 240 Rescued!
+save builder-won

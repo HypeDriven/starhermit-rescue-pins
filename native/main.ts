@@ -32,7 +32,7 @@ import { drawScreens } from "./screens.ts";
 import * as solve from "./solve.ts";
 import { applyTokens, initStyles } from "./style.ts";
 
-export type Overlay = "title" | "modes" | "journey" | "progression" | "help" | "settings" | "countdown" | "pause" | "results" | null;
+export type Overlay = "title" | "modes" | "builder" | "journey" | "progression" | "help" | "settings" | "countdown" | "pause" | "results" | null;
 export interface Results {
   won: boolean; reason: string | null; score: Score; moves: number; par: number;
   achievements: Achievement[]; dailyNote: string | null; board: platform.BoardRow[] | null; lb: platform.Posted | "posting" | null;
@@ -59,6 +59,8 @@ export const app = {
   results: null as Results | null,
   helpReturn: "title" as "title" | "pause",
   journey: [] as LevelDef[],
+  /** The castle builder layout: nine chambers (. empty, w water, l lava, h villager) and twelve optional pins. */
+  builder: { cells: Array(9).fill(".") as string[], edges: Array(12).fill(false) as boolean[], note: "" },
 };
 let clockMs = 0;
 const now = (): number => clockMs / 1000;
@@ -107,6 +109,7 @@ function firstFocus(o: Overlay): string | null {
   switch (o) {
     case "title": return "btn-play";
     case "modes": return "mode-learn";
+    case "builder": return "cell-0";
     case "journey": return "stage-1";
     case "progression": case "help": return "btn-back";
     case "settings": return "btn-options";
@@ -121,6 +124,57 @@ export function showTitle(): void {
   open("title");
 }
 export function showModes(): void { open("modes"); }
+const CASTLE_KEY = "rescue-pins:castle";
+const isExtra = (mode: string): boolean => mode === "builder" || Content.EXTRA_MODES.includes(mode);
+export function showBuilder(): void {
+  const saved = Content.castleFromCode(platform.deviceKV.getItem(CASTLE_KEY) ?? "");
+  if (saved) { app.builder.cells = saved.cells; app.builder.edges = saved.edges; }
+  app.builder.note = "";
+  open("builder");
+}
+export function builderCycle(i: number): void {
+  const order = [".", "w", "l", "h"];
+  app.builder.cells[i] = order[(order.indexOf(app.builder.cells[i]!) + 1) % order.length]!;
+  app.builder.note = "";
+}
+export function builderToggle(i: number): void { app.builder.edges[i] = !app.builder.edges[i]; app.builder.note = ""; }
+export function builderClear(): void { app.builder.cells = Array(9).fill("."); app.builder.edges = Array(12).fill(false); app.builder.note = T("Castle cleared."); }
+/** Check the layout; a winnable castle is saved as My castle and played at once. */
+export function builderTest(): void {
+  const b = app.builder;
+  const res = Content.checkCastle(b.cells, b.edges);
+  if (!res.ok) {
+    b.note = res.errors.includes("no-villager") ? T("Place at least one villager.")
+      : res.errors.some((e) => e.startsWith("unsolvable")) ? T("No pin order wins this castle yet. Change it and test again.")
+      : T("This castle breaks a rule: {reason}", { reason: res.errors.join(", ") });
+    announce(b.note, true);
+    return;
+  }
+  platform.deviceKV.setItem(CASTLE_KEY, Content.castleToCode(b.cells, b.edges));
+  startLevel(res.level, "builder");
+}
+export function builderCopy(): void {
+  const b = app.builder;
+  const code = Content.castleToCode(b.cells, b.edges);
+  try { clipboard.writeText(code); b.note = T("Share code copied: {code}", { code }); } catch { b.note = T("Share code: {code}", { code }); }
+  announce(b.note);
+}
+export function builderPaste(): void {
+  void clipboard.readText().then((text) => {
+    const got = Content.castleFromCode(text);
+    if (!got) { app.builder.note = T("The clipboard has no castle share code."); announce(app.builder.note, true); return; }
+    app.builder.cells = got.cells; app.builder.edges = got.edges;
+    app.builder.note = T("Castle loaded from the share code.");
+    announce(app.builder.note);
+  }).catch(() => { app.builder.note = T("The clipboard could not be read."); });
+}
+export function builderPlaySaved(): void {
+  const saved = Content.castleFromCode(platform.deviceKV.getItem(CASTLE_KEY) ?? "");
+  if (!saved) return;
+  const res = Content.checkCastle(saved.cells, saved.edges);
+  if (res.ok) startLevel(res.level, "builder");
+}
+export const hasSavedCastle = (): boolean => !!Content.castleFromCode(platform.deviceKV.getItem(CASTLE_KEY) ?? "");
 export function showJourney(): void { open("journey"); }
 export function showProgression(): void { open("progression"); }
 export function showSettings(): void { open("settings"); }
@@ -133,9 +187,15 @@ export function startMode(mode: string): void {
   app.pendingMode = mode === "learn" ? "tutorial" : mode;
   if (mode === "learn") { const l = Content.getTutorial()[0]!; startLevel(l.level, "tutorial", l); }
   else if (mode === "daily") startDaily();
+  else if (mode === "builder") showBuilder();
+  else if (Content.EXTRA_MODES.includes(mode)) startLevel(Content.getExtraLevel(mode)!, mode);
   else showJourney();
 }
-export function startPicked(lv: LevelDef): void { startLevel(lv, app.pendingMode === "tutorial" ? "tutorial" : app.pendingMode); }
+export function startPicked(lv: LevelDef): void {
+  // Par run: the same castle again, with only par pins allowed.
+  if (app.pendingMode === "twist") startLevel({ ...lv, moveLimit: lv.par }, "twist");
+  else startLevel(lv, app.pendingMode === "tutorial" ? "tutorial" : app.pendingMode);
+}
 let dailyCancel: (() => void) | null = null;
 export function startDaily(): void {
   const day = Content.dailySeedForDate(new Date(platform.nowMs()));
@@ -152,7 +212,7 @@ export function startDaily(): void {
 }
 export function startLevel(level: LevelDef, mode: string, lesson?: Lesson | null): void {
   if (level.excluded) { toast(T("This day is excluded from ranking (defective content).")); showTitle(); return; }
-  const s = createSession({ storage: platform.deviceKV, level, mode: mode || "journey", practice: mode === "practice" || mode === "tutorial", now: Math.round(platform.nowMs()) });
+  const s = createSession({ storage: platform.deviceKV, level, mode: mode || "journey", practice: mode === "practice" || mode === "tutorial" || isExtra(mode), now: Math.round(platform.nowMs()) });
   app.session = s;
   s.transition("preparing", "level-selected");
   cmdCounter = 0;
@@ -197,11 +257,32 @@ export function objectiveText(): string {
   const st = app.session!.session.state;
   const need = st.heroTotal - st.stats.savedCount;
   if (need <= 0) return T("Every villager is safe.");
+  if (st.pump) return st.pump.opened ? T("Pump running. Send drinking water to the villager.") : T("Feed soap water to the pump. Keep it out of the drinking water.");
+  if (st.splitter) return T("Split the trickle: half falls, half flows aside. Rescue both villagers.");
+  if (st.vent) return st.vent.opened ? T("Vent open. Send the water on to the villager.") : T("Meet water and lava at the vent chamber so the steam opens the gate.");
+  if (st.ducks) return T("Ducks {n} of {total}. Rescue the villager.", { n: st.ducks.got.length, total: st.ducks.cells.length });
+  if (st.chambers && Object.values(st.chambers).some((c) => c.guest !== undefined)) return T("Keep the guest dry while you rescue the villager.");
+  if (st.fragile) return T("A fall of two chambers needs water at the bottom. Leave water under the drop.");
+  if (st.tools) return T("Use the hand tools: scoop the water, set it down above the villager.");
+  if (st.plug) return st.plug.swollen ? T("Plug swollen. Send the water on to the villager.") : T("Drop water on the soft plug so it swells and seals the leak.");
+  if (st.candle) return st.candle.lit ? T("Send water to the candle to put it out, then rescue the villager.") : T("Candle out. Send the water on to the villager.");
+  if (st.dirt) return st.dirt.opened ? T("Dirt washed out. Send the water on to the villager.") : T("Wash the packed dirt with water to open the way.");
   return need === 1 ? T("Rescue {n} villager with water. Keep lava away.", { n: need }) : T("Rescue {n} villagers with water. Keep lava away.", { n: need });
 }
 export function levelTitle(): string {
   const s = app.session!;
   const lv = s.session.level;
+  if (lv.id === "my-castle") return T("My castle");
+  if (lv.pump) return T("Soap water");
+  if (lv.dirt) return T("Washout");
+  if (lv.plug) return T("Swelling plug");
+  if (lv.splitter) return T("Trickle split");
+  if (lv.vent) return T("Steam vent");
+  if (lv.ducks) return T("Ducks");
+  if (lv.guests) return T("Dry guest");
+  if (lv.fragile) return T("Soft landing");
+  if (lv.tools) return T("Hand tools");
+  if (lv.candle) return T("Candle");
   return lv.name ? levelLabel(lv) : (s.session.mode === "tutorial" && app.lesson ? T(app.lesson.title) : lv.id);
 }
 
@@ -272,7 +353,10 @@ export function pullPin(pinId: string): void {
   for (const ev of res.events ?? []) {
     if (ev.type === "pull") sound("pull");
     else if (ev.type === "neutralize") sound("neutralize");
-    else if (ev.type === "rescued") sound("flow");
+    else if (ev.type === "rescued" || ev.type === "pump-opened" || ev.type === "dirt-washed") sound("flow");
+    else if (ev.type === "candle-out") sound("neutralize");
+    else if (ev.type === "vent-opened" || ev.type === "duck" || ev.type === "tool") sound("ack");
+    else if (ev.type === "plug-swelled") sound("ack");
   }
   app.selectedPin = null;
   app.hint = null;
@@ -356,7 +440,7 @@ export function continueSaved(): void {
   const id = doc?.levelId ?? "";
   const resume = (lv: LevelDef | null): void => {
     if (!lv || !doc) { toast(T("No saved game to continue.")); return; }
-    const s = createSession({ storage: platform.deviceKV, level: lv, mode: doc.mode || "journey", now: Math.round(platform.nowMs()) });
+    const s = createSession({ storage: platform.deviceKV, level: lv, mode: doc.mode || "journey", practice: isExtra(doc.mode ?? ""), now: Math.round(platform.nowMs()) });
     if (!s.loadSnapshot(LAST, () => lv)) {
       toast(T("Saved game was corrupted and could not be restored."));
       return;
@@ -388,6 +472,8 @@ export function continueSaved(): void {
   } else resume(findLevel(id));
 }
 function findLevel(id: string): LevelDef | null {
+  if (id === "my-castle") { const saved = Content.castleFromCode(platform.deviceKV.getItem(CASTLE_KEY) ?? ""); return saved ? Content.checkCastle(saved.cells, saved.edges).level : null; }
+  for (const mode of Content.EXTRA_MODES) { const lv = Content.getExtraLevel(mode)!; if (lv.id === id) return lv; }
   for (const t of Content.getTutorial()) if (t.level.id === id) return t.level;
   return app.journey.find((l) => l.id === id) ?? null;
 }
@@ -432,7 +518,7 @@ function finishRound(term: Terminal): void {
   };
   app.results = r;
   // Signed in: every finished level except lessons posts its total (score-script.js).
-  if (platform.signedIn() && s.session.mode !== "tutorial") {
+  if (platform.signedIn() && s.session.mode !== "tutorial" && s.session.mode !== "twist" && !isExtra(s.session.mode)) {
     r.lb = "posting";
     void platform.postScore(score.total).then((res) => {
       r.lb = res;
@@ -445,6 +531,9 @@ function finishRound(term: Terminal): void {
 const REASON_TEXT: Record<string, string> = {
   "all-rescued": N("Every villager reached safety."),
   "hero-burned": N("Lava reached a villager."),
+  "water-spoiled": N("Soap spoiled the drinking water."),
+  "guest-soaked": N("Water reached the dry guest."),
+  "hero-fell": N("The fall was too far without water."),
   "move-limit-exceeded": N("Out of moves for this stage."),
   "simulation-overflow": N("The flow could not settle."),
 };
@@ -472,7 +561,7 @@ onAction((e) => {
     if (a !== "pause" || !fresh()) return;
     if (app.overlay === "pause") afterRender(resume);
     else if (app.overlay === "help") afterRender(backFromHelp);
-    else if (app.overlay === "settings" || app.overlay === "modes" || app.overlay === "journey" || app.overlay === "progression") afterRender(showTitle);
+    else if (app.overlay === "settings" || app.overlay === "modes" || app.overlay === "builder" || app.overlay === "journey" || app.overlay === "progression") afterRender(showTitle);
     return;
   }
   if (!s || s.session.screen !== "active") return;

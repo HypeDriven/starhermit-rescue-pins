@@ -1,0 +1,21 @@
+# viewport 390x844@2
+until 600 Daily Challenge
+frames 30
+touch =▶ Play
+until 300 Choose a mode
+frames 20
+touch =Special stages
+frames 20
+touch =Swelling plug
+until 300 Pins you can pull
+frames 100
+expect Drop water on the soft plug so it swells and seals the leak.
+save plug-dry
+touch =Pin a
+until 180 Plug swollen.
+save plug-swollen
+frames 12
+touch =Pin f
+until 180 Rescued!
+expect Pins pulled: 2 (par 2)
+save plug-rescued

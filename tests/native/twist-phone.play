@@ -1,0 +1,16 @@
+# viewport 390x844@2
+until 600 Daily Challenge
+frames 30
+touch =▶ Play
+until 300 Choose a mode
+frames 20
+touch =Par run
+until 300 ☆ 1
+frames 10
+touch Emerald Keep 1 —
+until 300 Pins you can pull
+frames 100
+save twist-start
+touch =Pin p1
+until 240 Rescued!
+save twist-won

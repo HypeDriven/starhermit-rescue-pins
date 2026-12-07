@@ -6,6 +6,49 @@ import assert from 'node:assert/strict';
 import { createInitialState, legalActions, explainIllegal, applyCommand, isTerminal,
          scoreBreakdown, serialize, deserialize, hashState, makeStreams, mulberry32,
          solveLevel, solveState, RULES_VERSION } from '../js/rules.js';
+import { findLevel, getSoapLevel, getDirtLevel, getCandleLevel, getPlugLevel, getSplitLevel, getVentLevel, getDuckLevel, getGuestLevel, getCushionLevel, getToolsLevel, getExtraLevel, EXTRA_MODES, validateLevel, castleToCode, castleFromCode, checkCastle } from '../js/content.js';
+
+test('packed dirt blocks its gate until enough water has washed it out', () => {
+  const level = getDirtLevel();
+  const initial = createInitialState(level);
+  assert.equal(findLevel(level.id).id, level.id);
+  assert.equal(validateLevel(level).ok, true);
+  assert.equal(applyCommand(initial, { type: 'pull', pinId: 'gate' }).error, 'dirt-packed');
+  assert.equal(legalActions(initial).some(action => action.pinId === 'gate'), false);
+  // splitting the water first leaves too little: the dirt takes what reaches it and nothing gets through yet
+  const split = applyCommand(applyCommand(initial, { type: 'pull', pinId: 'c' }).state, { type: 'pull', pinId: 'a' }).state;
+  assert.equal(split.dirt.left, 0);
+  assert.equal(split.status, 'active');
+  assert.equal(split.chambers['0,2'].water, 1);
+  const washed = applyCommand(initial, { type: 'pull', pinId: 'a' });
+  assert.ok(washed.events.some(event => event.type === 'dirt-washed'));
+  assert.equal(washed.state.dirt.opened, true);
+  assert.equal(washed.state.chambers['0,2'].water, 2);
+  const won = applyCommand(deserialize(serialize(washed.state)), { type: 'pull', pinId: 'e' }).state;
+  assert.equal(won.status, 'won');
+  assert.equal(initial.dirt.opened, false);
+});
+
+test('soap water drives the pump only when kept separate from drinking water', () => {
+  const level = getSoapLevel();
+  const initial = createInitialState(level);
+  assert.equal(findLevel(level.id).id, level.id);
+  assert.equal(validateLevel(level).ok, true);
+  assert.equal(legalActions(initial).some(action => action.pinId === 'gate'), false);
+  assert.equal(applyCommand(initial, { type: 'pull', pinId: 'gate' }).error, 'pump-locked');
+  const spoiled = applyCommand(initial, { type: 'pull', pinId: 'c' }).state;
+  assert.deepEqual(isTerminal(spoiled), { done: true, won: false, lost: true, reason: 'water-spoiled' });
+  const fed = applyCommand(initial, { type: 'pull', pinId: 'a' });
+  assert.ok(fed.events.some(event => event.type === 'pump-opened'));
+  assert.equal(fed.state.stats.moves, 1);
+  assert.equal(fed.state.pump.opened, true);
+  const restored = deserialize(serialize(fed.state));
+  const rescued = applyCommand(restored, { type: 'pull', pinId: 'b' }).state;
+  assert.equal(rescued.status, 'won');
+  assert.equal(rescued.stats.moves, 2);
+  assert.equal(initial.pump.opened, false);
+  assert.equal(legalActions(initial).length, 5);
+});
 
 const L = (over = {}) => ({
   id: 't', seed: 7, cols: 2, rows: 3, par: 2, contentVersion: 1,
@@ -186,4 +229,120 @@ test('solveState reports no winning line from a lost position', () => {
   s = applyCommand(s, { type: 'pull', pinId: 'pl2' }).state;
   assert.equal(s.status, 'lost');
   assert.equal(solveState(s).solvable, false);
+});
+
+test('a candle must be put out with water before the stage can be won', () => {
+  const level = getCandleLevel();
+  const initial = createInitialState(level);
+  assert.equal(findLevel(level.id).id, level.id);
+  assert.equal(validateLevel(level).ok, true);
+  assert.equal(initial.candle.lit, true);
+  const out = applyCommand(initial, { type: 'pull', pinId: 'a' });
+  assert.ok(out.events.some(event => event.type === 'candle-out'));
+  assert.equal(out.state.candle.lit, false);
+  assert.equal(out.state.status, 'active');
+  const won = applyCommand(deserialize(serialize(out.state)), { type: 'pull', pinId: 'b' }).state;
+  assert.equal(won.status, 'won');
+  // splitting the water first leaves the candle drinking the last drop
+  const split = applyCommand(applyCommand(initial, { type: 'pull', pinId: 'c' }).state, { type: 'pull', pinId: 'a' }).state;
+  assert.equal(split.candle.lit, false);
+  assert.equal(solveState(split).solvable, false);
+  assert.equal(initial.candle.lit, true);
+});
+
+test('a soft plug swells under water, seals its leak and holds the basin', () => {
+  const level = getPlugLevel();
+  const initial = createInitialState(level);
+  assert.equal(findLevel(level.id).id, level.id);
+  assert.equal(validateLevel(level).ok, true);
+  assert.equal(initial.plug.swollen, false);
+  const held = applyCommand(initial, { type: 'pull', pinId: 'a' });
+  assert.ok(held.events.some(event => event.type === 'plug-swelled'));
+  assert.equal(held.state.plug.swollen, true);
+  assert.equal(held.state.chambers['0,1'].water, 2);
+  assert.equal(legalActions(held.state).some(action => action.pinId === 'seal'), false);
+  assert.equal(applyCommand(held.state, { type: 'pull', pinId: 'seal' }).error, 'plug-swollen');
+  const won = applyCommand(deserialize(serialize(held.state)), { type: 'pull', pinId: 'f' }).state;
+  assert.equal(won.status, 'won');
+  assert.equal(initial.plug.swollen, false);
+});
+
+test('every extra practice stage is valid, findable and solvable', () => {
+  for (const mode of EXTRA_MODES) {
+    const level = getExtraLevel(mode);
+    assert.equal(validateLevel(level).ok, true, mode);
+    assert.equal(findLevel(level.id).id, level.id, mode);
+  }
+});
+
+test('a trickle splitter sends half down and half aside', () => {
+  const initial = createInitialState(getSplitLevel());
+  const run = applyCommand(initial, { type: 'pull', pinId: 'a' });
+  assert.equal(run.state.stats.savedCount, 1);
+  assert.equal(run.state.chambers['0,1'].water, 1);
+  assert.equal(applyCommand(run.state, { type: 'pull', pinId: 'm' }).state.status, 'won');
+});
+
+test('steam from water meeting lava at the vent opens its gate', () => {
+  const initial = createInitialState(getVentLevel());
+  assert.equal(applyCommand(initial, { type: 'pull', pinId: 'gate' }).error, 'vent-sealed');
+  assert.equal(applyCommand(initial, { type: 'pull', pinId: 'w1' }).error, 'pin-fixed');
+  const open = applyCommand(initial, { type: 'pull', pinId: 'a' });
+  assert.ok(open.events.some(event => event.type === 'vent-opened'));
+  assert.equal(applyCommand(open.state, { type: 'pull', pinId: 'b' }).state.status, 'won');
+});
+
+test('ducks are collected by water and never fail the rescue', () => {
+  const initial = createInitialState(getDuckLevel());
+  const run = applyCommand(initial, { type: 'pull', pinId: 'a' });
+  assert.equal(run.state.ducks.got.length, 2);
+  assert.equal(applyCommand(run.state, { type: 'pull', pinId: 'b' }).state.status, 'won');
+  const direct = createInitialState({ ...getDuckLevel(), ducks: ['1,2'] });
+  assert.equal(applyCommand(applyCommand(direct, { type: 'pull', pinId: 'a' }).state, { type: 'pull', pinId: 'b' }).state.status, 'won');
+});
+
+test('a guest who gets wet loses the stage', () => {
+  const initial = createInitialState(getGuestLevel());
+  assert.equal(applyCommand(initial, { type: 'pull', pinId: 'a' }).state.status, 'won');
+  const soaked = applyCommand(initial, { type: 'pull', pinId: 'c' }).state;
+  assert.equal(soaked.status, 'lost');
+  assert.equal(soaked.reason, 'guest-soaked');
+});
+
+test('a long fall needs water at the bottom', () => {
+  const initial = createInitialState(getCushionLevel());
+  const dropped = applyCommand(initial, { type: 'pull', pinId: 'a' }).state;
+  assert.equal(dropped.status, 'lost');
+  assert.equal(dropped.reason, 'hero-fell');
+  const cushioned = applyCommand(initial, { type: 'pull', pinId: 'b' }).state;
+  assert.equal(cushioned.chambers['0,2'].water, 1);
+  assert.equal(applyCommand(cushioned, { type: 'pull', pinId: 'a' }).state.status, 'won');
+});
+
+test('hand tools move water without spending a pin and replay deterministically', () => {
+  const initial = createInitialState(getToolsLevel());
+  assert.equal(applyCommand(initial, { type: 'pull', pinId: 'drop' }).error, 'tool-not-ready');
+  const scooped = applyCommand(initial, { type: 'pull', pinId: 'scoop' }).state;
+  assert.equal(scooped.hand, 1);
+  assert.equal(scooped.stats.moves, 0);
+  const dropped = applyCommand(deserialize(serialize(scooped)), { type: 'pull', pinId: 'drop' }).state;
+  assert.equal(dropped.chambers['1,0'].water, 1);
+  const won = applyCommand(dropped, { type: 'pull', pinId: 'b' }).state;
+  assert.equal(won.status, 'won');
+  assert.equal(won.stats.moves, 1);
+  assert.equal(hashState(initial), hashState(createInitialState(getToolsLevel())));
+});
+
+test('the castle builder makes solvable castles and a share code round-trips', () => {
+  const cells = ['w', '.', '.', '.', '.', '.', 'h', '.', '.'];
+  const edges = Array(12).fill(false);
+  const good = checkCastle(cells, edges);
+  assert.equal(good.ok, true);
+  assert.equal(good.level.par, 1);
+  const code = castleToCode(cells, edges);
+  assert.deepEqual(castleFromCode(code), { cells, edges });
+  assert.equal(castleFromCode('nonsense'), null);
+  assert.equal(checkCastle(['w', '.', '.', '.', '.', '.', '.', '.', '.'], edges).ok, false); // no villager
+  assert.equal(checkCastle(['l', '.', '.', '.', '.', '.', 'h', '.', '.'], edges).ok, false); // lava reaches the villager
+  assert.equal(checkCastle(cells, Array(12).fill(true)).ok, false); // too many pins
 });

@@ -9,7 +9,7 @@
 
 ## 0. Implementation on the StarHermit engine
 
-Rescue Pins is a StarHermit engine **script game** (`starhermit.txt`: `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, capabilities `platform`, `storage`, `clipboard`). The StarHermit client plays it natively; browsers open `launch=index.html`, the engine's web loader that `npm run package` writes with `starhermit-files.json` (never edit them; repackage after every change).
+Rescue Pins is a StarHermit engine **script game** (`starhermit.txt`: `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.58.0`, `engine.minor=58`, capabilities `platform`, `storage`, `clipboard`). The StarHermit client plays it natively; browsers open `launch=index.html`, the engine's web loader that `npm run package` writes with `starhermit-files.json` (never edit them; repackage after every change).
 
 - **Rules and content** are plain ES modules shared with the node tests: `js/rules.js` (chambers, pins, the flow resolution, scoring, the BFS solver), `js/content.js` (themes, five lessons, the Journey generator, the Daily generator), `js/journey.js` (the 40 Journey stages as the generator builds them, written by `tools/gen-levels.mjs`: the generator takes ~1 s in V8 and far longer natively; a unit test checks the table still matches), `js/session.js` (validated commands, undo, replay envelope, snapshots, `mergeProgression`), `js/achievements.js`, `js/progress.js` (the save model, old cloud slot and settings migration).
 - **Client** (`native/*.ts`): `main.ts` (screen flow, actions, input, the fixed-step clock, lifecycle), `screens.ts` (`starhermit:ui`), `render.ts` (`starhermit:scene`), `audio.ts`, `platform.ts`, `quality.ts`, `style.ts`, `i18n.ts`, `solve.ts` + `solve-worker.js` (a `starhermit:script` module worker running the hint's solve and the Daily's generation off the game's thread).
@@ -304,9 +304,29 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 Cosmetic particle emitters use native GPU particles with automatic CPU fallback on devices or graphics tiers without GPU particle support.
 
-## Engine 1.55.0
+## Extra mechanics
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+- **Washout (packed dirt).** A level may carry `dirt: { cell, gate, need }`. Water reaching the dirt chamber is soaked up until `need` units have washed it out; the gate pin then falls away and the path opens. The gate pin cannot be pulled by hand (`dirt-packed`) and is not listed as a legal action. Splitting the water before it reaches the dirt can leave too little to wash it out. The Washout practice stage is unranked and is localized in every shipped locale.
+- **Soap pump.** A level may carry `pump: { cell, gate }` and soap water. Soap water that reaches the pump chamber opens the pump gate; soap and drinking water in the same chamber spoil the water and lose the stage (`water-spoiled`). The pump gate cannot be pulled by hand (`pump-locked`). The stage is unranked.
+
+- **Candle.** A level may carry `candle: { cell }`. Water reaching the candle's chamber puts it out and is used up (one unit); the stage is won only when every villager is rescued and the candle is out (`candle-out` event). Splitting the water too thinly can leave none for the villager. The Candle practice stage is unranked and localized in every shipped locale.
+
+- **Swelling plug.** A level may carry `plug: { cell, seal }`. The first water to touch the plug's chamber makes it swell: a wall (`seal`, between the two `seal` cells) appears and closes the leak, so the water stays in the chamber until another pin is pulled (`plug-swelled` event). The seal cannot be pulled by hand (`plug-swollen`). The Swelling plug practice stage is unranked and localized in every shipped locale.
+
+- **Trickle split.** `splitter: { cell }`: half of that chamber's water (rounded up) falls and the rest flows to the open side neighbour; the chamber is excluded from sideways levelling so it never oscillates.
+- **Steam vent.** `vent: { source, gate }`: water meeting lava in the `source` chamber opens `gate` (`vent-opened`); the gate cannot be pulled by hand (`vent-sealed`).
+- **Ducks.** `ducks: [cell…]`: any water reaching a duck's chamber collects it (`duck`); missed ducks never fail the rescue. The objective shows ducks collected.
+- **Dry guest.** `guests` plus `guest: 1` chambers: a guest falls with gravity, water or lava reaching a guest loses the stage (`guest-soaked`); rescuing every villager still wins.
+- **Soft landing.** `fragile`: a villager who falls two chambers or more must land in water, otherwise the stage is lost (`hero-fell`); spare water placed under the drop cushions it.
+- **Hand tools.** `tools: [{ id, kind: scoop|drop|sponge, cell, after? }]`: tools are listed with the pins as commands but cost no move; `scoop` lifts a chamber's water into the hand, `drop` sets it down in its chamber (after the scoop), `sponge` soaks a chamber dry. Pins marked `fixed` are permanent walls (`pin-fixed`).
+- **Par run.** Journey castles can be replayed in the Par run mode with the move limit set to par (unranked, no undo, no progress credit).
+- **Special stages.** The extra practice stages (soap, dirt, candle, plug, split, vent, duck, guest, cushion, tools) live under the Special stages entry of the mode list; all are unranked with undo.
+
+- **Castle builder.** Special stages > Castle builder lays out a 3×3 castle: tapping a chamber cycles empty, water (2), lava (1) and villager; pins under filled chambers above the floor row are added automatically and the player toggles extra floor and wall pins (12 edges in all, at most 9 pins). *Test and play* validates the layout with the same checks as authored stages (a villager, solvable, no floating content), sets par to the shortest solution, saves it as *My castle* (device storage) and plays it unranked with undo. The castle copies to and pastes from the clipboard as a share code `RP1:<9 chamber letters>:<12 pin flags>`; everything is localized in every shipped locale.
+
+## Engine 1.58.0
+
+Browser play uses the StarHermit 1.58.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -316,4 +336,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.58.0 (host API minor 58), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
